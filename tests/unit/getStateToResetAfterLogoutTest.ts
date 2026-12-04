@@ -75,6 +75,18 @@ describe('getStateToResetAfterLogout', () => {
         expect(result?.routes[0].state).toBeUndefined();
     });
 
+    it('resets to TAB_NAVIGATOR when the Test Tools modal navigator is the last route', () => {
+        const result = getStateToResetAfterLogout(buildRootState([{name: NAVIGATORS.REPORTS_SPLIT_NAVIGATOR}, {name: NAVIGATORS.TEST_TOOLS_MODAL_NAVIGATOR}]));
+
+        expect(result).toEqual({index: 0, routes: [{name: NAVIGATORS.TAB_NAVIGATOR}]});
+    });
+
+    it('resets to TAB_NAVIGATOR when the Test Tools modal navigator is the only route', () => {
+        const result = getStateToResetAfterLogout(buildRootState([{name: NAVIGATORS.TEST_TOOLS_MODAL_NAVIGATOR}]));
+
+        expect(result).toEqual({index: 0, routes: [{name: NAVIGATORS.TAB_NAVIGATOR}]});
+    });
+
     it('drops both route.state and params.state on TAB_NAVIGATOR logout (the real repro shape)', () => {
         // Jumping across tabs populates the focused subtree in route.state and seeds it in params.state — both must go.
         const result = getStateToResetAfterLogout(

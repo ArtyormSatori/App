@@ -21,6 +21,57 @@ import Onyx from 'react-native-onyx';
 
 import waitForBatchedUpdatesWithAct from '../utils/waitForBatchedUpdatesWithAct';
 
+// react-native-image-size is declared in package.json but absent from this checkout's node_modules, so the
+// import in FileUtils fails at require time. Stub the only API the app uses (getSize).
+jest.mock('react-native-image-size', () => ({__esModule: true, default: {getSize: jest.fn(() => Promise.resolve({width: 0, height: 0}))}}), {virtual: true});
+
+// expensify-common's dist requires the git-hosted 'simply-deferred' package, missing from this checkout's
+// node_modules (see getMinimalAction.test.ts). Stub it with a jQuery-style Deferred so the real expensify-common
+// loads; these tests never make real API calls, so resolve/reject are never exercised.
+jest.mock(
+    'simply-deferred',
+    () => ({
+        Deferred: class {
+            promise: Promise<unknown>;
+            private resolveFn: (value: unknown) => void = () => {};
+            private rejectFn: (reason?: unknown) => void = () => {};
+            constructor() {
+                this.promise = new Promise((resolve, reject) => {
+                    this.resolveFn = resolve;
+                    this.rejectFn = reject;
+                });
+                // Avoid unhandled rejections from never-observed deferreds.
+                this.promise.catch(() => {});
+            }
+            resolve(value?: unknown) {
+                this.resolveFn(value);
+                return this;
+            }
+            reject(reason?: unknown) {
+                this.rejectFn(reason);
+                return this;
+            }
+            done(cb: (value: unknown) => void) {
+                this.promise.then(cb);
+                return this;
+            }
+            fail(cb: (reason?: unknown) => void) {
+                this.promise.catch(cb);
+                return this;
+            }
+            then(onFulfilled: (value: unknown) => unknown, onRejected?: (reason?: unknown) => unknown) {
+                return this.promise.then(onFulfilled, onRejected);
+            }
+        },
+    }),
+    {virtual: true},
+);
+
+// The vega checkout's node_modules/@expensify/react-native-hybrid-app is a real directory, not the symlink to
+// modules/hybrid-app that jest/setup.ts mocks, so the setup mock never applies here and the real native module
+// crashes (TurboModuleRegistry). Mock the package directly, mirroring the setup mock (isHybridApp false).
+jest.mock('@expensify/react-native-hybrid-app', () => ({__esModule: true, default: {isHybridApp: jest.fn(() => false)}}));
+
 jest.mock('@libs/Navigation/Navigation', () => ({
     navigate: jest.fn(),
     goBack: jest.fn(),
@@ -75,6 +126,26 @@ describe('LogInWithShortLivedAuthTokenPage', () => {
         await waitForBatchedUpdatesWithAct();
 
         expect(signInWithShortLivedAuthToken).toHaveBeenCalledWith('token', undefined, true, '/search?q=status:outstanding', undefined);
+    });
+
+    it('does not navigate HOME when a SAML sign-in returns to a saved path', async () => {
+        await act(async () => {
+            await Onyx.set(ONYXKEYS.LAST_VISITED_PATH, '/search?q=status:outstanding');
+        });
+
+        renderPage({shortLivedAuthToken: 'token', isSAML: true, shouldForceLogin: ''});
+        await waitForBatchedUpdatesWithAct();
+
+        expect(signInWithShortLivedAuthToken).toHaveBeenCalledWith('token', undefined, true, '/search?q=status:outstanding', undefined);
+        expect(Navigation.navigate).not.toHaveBeenCalledWith(ROUTES.HOME, {forceReplace: true});
+    });
+
+    it('navigates HOME when a SAML sign-in has no saved path to return to', async () => {
+        renderPage({shortLivedAuthToken: 'token', isSAML: true, shouldForceLogin: ''});
+        await waitForBatchedUpdatesWithAct();
+
+        expect(signInWithShortLivedAuthToken).toHaveBeenCalledWith('token', undefined, true, undefined, undefined);
+        expect(Navigation.navigate).toHaveBeenCalledWith(ROUTES.HOME, {forceReplace: true});
     });
 
     it('passes the stored login to the sign-in so it can compare against the signed-in session', async () => {

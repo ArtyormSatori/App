@@ -59,6 +59,14 @@ function LogOutPreviousUserPage({route}: LogOutPreviousUserPageProps) {
             return;
         }
 
+        // The public transition page (LogInWithShortLivedAuthTokenPage) already redeemed this exact short-lived
+        // token before the navigator swap re-mounted us here. Running these effects again would re-redeem the
+        // consumed SAML token and send the user back to Home after the reset lands — the same duplicate guard the
+        // support branch below uses (it skips signInWithSupportAuthToken when the token matches the last one).
+        if (linkToken && linkToken === getLastShortAuthToken()) {
+            return;
+        }
+
         const sessionEmail = session?.email;
         const transitionURL = CONFIG.IS_HYBRID_APP ? `${CONST.DEEPLINK_BASE_URL}${initialURL}` : initialURL;
         const isLoggingInAsNewUser = isLoggingInAsNewUserSessionUtils(transitionURL, sessionEmail);
@@ -229,6 +237,12 @@ function LogOutPreviousUserPage({route}: LogOutPreviousUserPageProps) {
 
     useEffect(() => {
         if (!isInitialURLForRoute) {
+            return;
+        }
+
+        // Same duplicate guard as the effect above: the public transition page already redeemed this token, so
+        // there is no exitTo navigation to finish here.
+        if (linkToken && linkToken === getLastShortAuthToken()) {
             return;
         }
 

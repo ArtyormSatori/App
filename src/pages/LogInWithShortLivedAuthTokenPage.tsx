@@ -54,10 +54,12 @@ function LogInWithShortLivedAuthTokenPage({route}: LogInWithShortLivedAuthTokenP
             signInWithShortLivedAuthToken(token, authToken, isSAML, isSAML ? lastVisitedPath : undefined, credentials?.login).catch((signInError) => {
                 Log.warn('Unable to sign in with shortLivedAuthToken', {error: signInError});
             });
-            // For SAML sign-ins, navigate to HOME explicitly since the SAML flow
-            // doesn't use exitTo deep link routing. For non-SAML flows, let the
-            // navigation system handle exitTo routing naturally via setUpPoliciesAndNavigate.
-            if (isSAML) {
+            // For SAML sign-ins with no saved path to return to, navigate to HOME explicitly since the SAML flow
+            // doesn't use exitTo deep link routing. When lastVisitedPath is set, signInWithShortLivedAuthToken
+            // already resetRoots to it above, which removes /transition from history by itself — navigating HOME
+            // as well would race that reset (linkTo pushes HOME on top of /transition instead of replacing it).
+            // For non-SAML flows, let the navigation system handle exitTo routing naturally via setUpPoliciesAndNavigate.
+            if (isSAML && !lastVisitedPath) {
                 Navigation.isNavigationReady().then(() => {
                     // We must replace to remove /transition route from history
                     Navigation.navigate(ROUTES.HOME, {forceReplace: true});

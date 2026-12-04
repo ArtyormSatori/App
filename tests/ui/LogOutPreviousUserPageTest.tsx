@@ -8,6 +8,7 @@ import OnyxListItemProvider from '@components/OnyxListItemProvider';
 import navigationRef from '@libs/Navigation/navigationRef';
 import createPlatformStackNavigator from '@libs/Navigation/PlatformStackNavigation/createPlatformStackNavigator';
 import type {AuthScreensParamList} from '@libs/Navigation/types';
+import * as NetworkStore from '@libs/Network/NetworkStore';
 
 import Navigation from '@navigation/Navigation';
 
@@ -54,6 +55,57 @@ const SAME_ACCOUNT_TRANSITION_URL = `${CONST.DEEPLINK_BASE_URL}/${ROUTES.TRANSIT
 }).toString()}`;
 
 let mockInitialURL = SUPPORT_TRANSITION_URL;
+
+// react-native-image-size is declared in package.json but absent from this checkout's node_modules, so the
+// import in FileUtils fails at require time. Stub the only API the app uses (getSize).
+jest.mock('react-native-image-size', () => ({__esModule: true, default: {getSize: jest.fn(() => Promise.resolve({width: 0, height: 0}))}}), {virtual: true});
+
+// expensify-common's dist requires the git-hosted 'simply-deferred' package, missing from this checkout's
+// node_modules (see getMinimalAction.test.ts). Stub it with a jQuery-style Deferred so the real expensify-common
+// loads; these tests never make real API calls, so resolve/reject are never exercised.
+jest.mock(
+    'simply-deferred',
+    () => ({
+        Deferred: class {
+            promise: Promise<unknown>;
+            private resolveFn: (value: unknown) => void = () => {};
+            private rejectFn: (reason?: unknown) => void = () => {};
+            constructor() {
+                this.promise = new Promise((resolve, reject) => {
+                    this.resolveFn = resolve;
+                    this.rejectFn = reject;
+                });
+                // Avoid unhandled rejections from never-observed deferreds.
+                this.promise.catch(() => {});
+            }
+            resolve(value?: unknown) {
+                this.resolveFn(value);
+                return this;
+            }
+            reject(reason?: unknown) {
+                this.rejectFn(reason);
+                return this;
+            }
+            done(cb: (value: unknown) => void) {
+                this.promise.then(cb);
+                return this;
+            }
+            fail(cb: (reason?: unknown) => void) {
+                this.promise.catch(cb);
+                return this;
+            }
+            then(onFulfilled: (value: unknown) => unknown, onRejected?: (reason?: unknown) => unknown) {
+                return this.promise.then(onFulfilled, onRejected);
+            }
+        },
+    }),
+    {virtual: true},
+);
+
+// The vega checkout's node_modules/@expensify/react-native-hybrid-app is a real directory, not the symlink to
+// modules/hybrid-app that jest/setup.ts mocks, so the setup mock never applies here and the real native module
+// crashes (TurboModuleRegistry). Mock the package directly, mirroring the setup mock (isHybridApp false).
+jest.mock('@expensify/react-native-hybrid-app', () => ({__esModule: true, default: {isHybridApp: jest.fn(() => false)}}));
 
 jest.mock('@components/InitialURLContextProvider', () => ({
     useInitialURLState: () => ({
@@ -138,6 +190,7 @@ describe('LogOutPreviousUserPage', () => {
 
     beforeEach(async () => {
         jest.clearAllMocks();
+        NetworkStore.setLastShortAuthToken(null);
         jest.mocked(isAnonymousUser).mockReturnValue(false);
         jest.mocked(signInWithShortLivedAuthToken).mockResolvedValue(undefined);
         mockInitialURL = SUPPORT_TRANSITION_URL;
@@ -352,6 +405,25 @@ describe('LogOutPreviousUserPage', () => {
         // Then the page processes the link and goes Home instead of showing the not-found page
         expect(screen.queryByTestId('NotFoundPage')).toBeNull();
         expect(Navigation.goBack).toHaveBeenCalledWith(ROUTES.HOME);
+    });
+
+    it('does nothing when the public transition page already redeemed this token', async () => {
+        // Given an account signed in to NewDot that was launched from a transition link for the same account,
+        // and the public transition page already redeemed this exact token before the navigator swap
+        mockInitialURL = SAME_ACCOUNT_TRANSITION_URL;
+        NetworkStore.setLastShortAuthToken('token');
+        await act(async () => {
+            await Onyx.set(ONYXKEYS.SESSION, {email: OUTGOING_EMAIL, accountID: OUTGOING_ACCOUNT_ID, authToken: OUTGOING_AUTH_TOKEN});
+        });
+
+        // When the transition page mounts for that link
+        renderPage({shortLivedAuthToken: 'token', email: OUTGOING_EMAIL, exitTo: ROUTES.HOME, shouldForceLogin: ''});
+        await waitForBatchedUpdatesWithAct();
+
+        // Then it does not re-redeem the consumed token and does not navigate back to Home
+        expect(signInWithShortLivedAuthToken).not.toHaveBeenCalled();
+        expect(Navigation.goBack).not.toHaveBeenCalled();
+        expect(Navigation.navigate).not.toHaveBeenCalled();
     });
 
     it('keeps the user on the current screen after the mismatch modal when the transition page was already left', async () => {
